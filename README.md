@@ -12,7 +12,7 @@ A ham radio path planner for Windows. Enter two stations and their antenna heigh
 
 ## Running it
 
-Download `LineofSight.exe` from [Releases](../../releases) and double-click it. It opens in its own Edge (or Chrome) window and exits when you close the window. It needs an internet connection for the map tiles and elevation data.
+Download [`LineofSight.exe`](LineofSight.exe) (click it, then the download button), or get it from [Releases](../../releases), and double-click it. It opens in its own Edge (or Chrome) window and exits when you close the window. It needs an internet connection for the map tiles and elevation data.
 
 You can also open `LineofSight.html` directly in a browser.
 
