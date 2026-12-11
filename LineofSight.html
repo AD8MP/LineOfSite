@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ham radio line-of-sight planner</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#eef2ef,#0f1714);--panel:light-dark(#ffffff,#16211d);--ink:light-dark(#13201b,#e4eee9);
+ --mute:light-dark(#5b6b64,#93a69d);--line:light-dark(#d3ddd8,#2a3832);--acc:light-dark(#0b7a55,#3ddc97);
+ --ok:#1fa871;--warn:#e0a21b;--bad:#e04848;--sta1:#2f6fe4;--sta2:#c93fd0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:20px;margin:0;font-weight:600}header span{color:var(--mute);font-size:13px}
+.app{display:grid;grid-template-columns:minmax(300px,370px) minmax(0,1fr);height:calc(100vh - 51px)}
+aside{overflow-y:auto;padding:14px 16px 24px;border-right:1px solid var(--line);background:var(--panel)}
+main{display:grid;grid-template-rows:minmax(0,1fr) 260px;min-height:0}
+#map{min-height:300px}
+.station{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.station h2{font-size:14px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+label{display:block;font-size:13px;color:var(--mute);margin:6px 0 2px}
+input,select,button{font:inherit;font-size:15px}
+input,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.row{display:flex;gap:6px}.row>*{flex:1}
+.loc{display:flex;gap:6px}.loc input{flex:1}
+button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:7px;padding:8px 10px;cursor:pointer;min-height:40px}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:light-dark(#fff,#08130e);border-color:var(--acc)}
+.go{width:100%;background:var(--acc);color:light-dark(#fff,#08130e);border-color:var(--acc);font-weight:600;margin-top:4px}
+.resolved{font:500 12px "IBM Plex Mono",monospace;color:var(--mute);margin-top:4px;min-height:18px}
+.verdict{margin:14px 0 10px;padding:12px 14px;border-radius:10px;color:#fff;font-weight:600;font-size:17px;display:none}
+.verdict small{display:block;font-weight:400;font-size:13px;opacity:.92}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:5px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;font-family:"IBM Plex Mono",monospace;white-space:nowrap}
+.note{font-size:12.5px;color:var(--mute);margin-top:10px}
+.err{color:var(--bad);font-size:13px;min-height:18px;margin-top:6px}
+.prof{position:relative;border-top:1px solid var(--line);background:var(--panel)}
+.prof canvas{position:absolute;inset:0;width:100%;height:100%}
+.prof .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:14px;padding:12px;text-align:center}
+.stmark{width:22px;height:22px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 4px #0008;color:#fff;font:600 11px/16px "IBM Plex Sans";text-align:center}
+.picking #map{cursor:crosshair}
+.chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:14px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--acc)}
+input[type=range]{padding:0;border:0;background:none;accent-color:var(--acc);height:32px}
+.legend-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;margin-top:4px}.legend-row span{width:14px;height:14px;border-radius:3px;display:inline-block;margin-left:6px}.legend-row span:first-child{margin-left:0}
+.map-legend{background:var(--panel);color:var(--ink);padding:6px 10px;border-radius:8px;font:12px "IBM Plex Sans",sans-serif;box-shadow:0 1px 5px #0006}
+@media(max-width:860px){.app{grid-template-columns:1fr;height:auto}aside{border-right:0}main{grid-template-rows:420px 260px}}
+</style>
+</head>
+<body>
+<header><h1>Line-of-sight planner</h1><span>Terrain-aware radio path check · elevation from AWS Open Data terrain tiles (SRTM / USGS 3DEP)</span></header>
+<div class="app">
+<aside>
+  <div class="station">
+    <h2><span class="dot" style="background:var(--sta1)"></span>Station A — your location</h2>
+    <label for="locA">Place, grid locator, or lat, lon</label>
+    <div class="loc"><input id="locA" placeholder="e.g. EM48sp, 38.63,-90.2, Denver"><button id="pickA" title="Click the map to place">Map</button><button id="gpsA" title="Use device location">GPS</button></div>
+    <div class="resolved" id="resA"></div>
+    <label for="hA">Antenna height above ground</label><input id="hA" type="number" min="0" step="any" value="30">
+  </div>
+  <div class="station">
+    <h2><span class="dot" style="background:var(--sta2)"></span>Station B — destination</h2>
+    <label for="locB">Place, grid locator, or lat, lon</label>
+    <div class="loc"><input id="locB" placeholder="e.g. EM49, 39.1,-89.5"><button id="pickB" title="Click the map to place">Map</button></div>
+    <div class="resolved" id="resB"></div>
+    <label for="hB">Antenna height above ground</label><input id="hB" type="number" min="0" step="any" value="30">
+  </div>
+  <div class="row">
+    <div><label for="units">Height units</label><select id="units"><option value="ft">feet</option><option value="m">meters</option></select></div>
+    <div><label for="freq">Frequency (MHz)</label><input id="freq" type="number" min="1" step="any" value="146.52" list="bands"></div>
+  </div>
+  <datalist id="bands"><option value="28.4">10 m</option><option value="50.125">6 m</option><option value="146.52">2 m</option><option value="223.5">1.25 m</option><option value="446">70 cm</option><option value="927">33 cm</option><option value="1294.5">23 cm</option></datalist>
+  <div class="row">
+    <div><label for="kf">Refraction k-factor</label><select id="kf"><option value="1.333">4/3 standard radio</option><option value="1">1.0 optical/geometric</option><option value="0.667">2/3 sub-refractive</option></select></div>
+  </div>
+  <div class="station cov">
+    <h2>Line-of-sight coverage shading</h2>
+    <label class="chk"><input type="checkbox" id="covOn" checked> Shade what each station can see</label>
+    <div class="row">
+      <div><label for="covRange">Coverage range</label><select id="covRange"><option value="auto">Auto (radio horizon)</option><option value="25">25 km / 16 mi</option><option value="50">50 km / 31 mi</option><option value="100">100 km / 62 mi</option><option value="150">150 km / 93 mi</option></select></div>
+      <div><label for="covDetail">Detail</label><select id="covDetail"><option value="n">Normal</option><option value="h">High (slower)</option></select></div>
+    </div>
+    <label for="op">Shading opacity: <b id="opv">40%</b></label><input type="range" id="op" min="0" max="100" step="5" value="40">
+    <div class="legend-row"><span style="background:#22c55e"></span>A sees<span style="background:#facc15"></span>B sees<span style="background:#3b82f6"></span>Both see</div>
+    <div class="resolved" id="covMsg"></div>
+  </div>
+  <div class="err" id="err"></div>
+  <button class="go" id="go">Check path</button>
+  <div class="verdict" id="verdict"></div>
+  <table id="stats"></table>
+  <p class="note">Green / yellow / red: clear with ≥60% of the first Fresnel zone free / line of sight but Fresnel zone partly blocked / terrain blocks the path. Dashed circles on the map are each station's radio horizon over smooth earth. Coverage shading shows ground where an antenna at the other station's height would have a clear terrain line of sight to that station. Buildings and trees are not in the elevation model, and VHF/UHF can still get past hills by diffraction, tropo or repeaters.</p>
+</aside>
+<main>
+  <div id="map"></div>
+  <div class="prof" id="prof"><canvas id="cv"></canvas><div class="empty" id="empty">Set both stations and press “Check path” to see the terrain profile.</div></div>
+</main>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const R=6371000, FT=0.3048, N=200;
+const st={A:null,B:null}; let picking=null, result=null;
+
+// ---------- map ----------
+const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+const map=L.map('map',{layers:[topo]}).setView([39.5,-98.35],4);
+L.control.layers({'Topographic':topo,'Street':osm}).addTo(map);
+L.control.scale({imperial:true,metric:true}).addTo(map);
+const icon=(c,t)=>L.divIcon({className:'',html:`<div class="stmark" style="background:${c}">${t}</div>`,iconSize:[22,22],iconAnchor:[11,11]});
+const mk={A:null,B:null}; let overlay=L.layerGroup().addTo(map);
+
+function setStation(k,lat,lon,label){
+  st[k]={lat,lon};
+  $('res'+k).textContent=`${lat.toFixed(5)}, ${lon.toFixed(5)} · ${toGrid(lat,lon)}`+(label?` · ${label}`:'');
+  if(!mk[k]){mk[k]=L.marker([lat,lon],{draggable:true,icon:icon(k=='A'?'#2f6fe4':'#c93fd0',k)}).addTo(map);
+    mk[k].on('dragend',e=>{const p=e.target.getLatLng();$('loc'+k).value=`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;setStation(k,p.lat,p.lng);if(st.A&&st.B)run();});}
+  else mk[k].setLatLng([lat,lon]);
+  save();
+}
+
+// ---------- Maidenhead ----------
+function fromGrid(g){
+  g=g.trim().toUpperCase();
+  if(!/^[A-R]{2}[0-9]{2}([A-X]{2}([0-9]{2})?)?$/.test(g))return null;
+  let lon=(g.charCodeAt(0)-65)*20-180+(+g[2])*2, lat=(g.charCodeAt(1)-65)*10-90+(+g[3]), w=2,h=1;
+  if(g.length>=6){lon+=(g.charCodeAt(4)-65)*5/60;lat+=(g.charCodeAt(5)-65)*2.5/60;w=5/60;h=2.5/60}
+  if(g.length>=8){lon+=(+g[6])*0.5/60;lat+=(+g[7])*0.25/60;w=0.5/60;h=0.25/60}
+  return [lat+h/2,lon+w/2];
+}
+function toGrid(lat,lon){
+  let x=lon+180,y=lat+90,s=String.fromCharCode(65+Math.floor(x/20),65+Math.floor(y/10));
+  x%=20;y%=10;s+=Math.floor(x/2)+''+Math.floor(y);x%=2;y%=1;
+  s+=String.fromCharCode(97+Math.floor(x*12),97+Math.floor(y*24));return s;
+}
+
+// ---------- resolve location text ----------
+async function resolve(k){
+  const v=$('loc'+k).value.trim(); if(!v)throw new Error(`Enter a location for station ${k}.`);
+  const m=v.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(m){const a=+m[1],b=+m[2];if(Math.abs(a)>90||Math.abs(b)>180)throw new Error(`Station ${k}: latitude/longitude out of range.`);setStation(k,a,b);return}
+  const g=fromGrid(v); if(g){setStation(k,g[0],g[1],'grid centre');return}
+  if(st[k]&&st[k].q===v)return;
+  const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name='+encodeURIComponent(v)).then(r=>r.json());
+  if(!r.results||!r.results.length)throw new Error(`Station ${k}: couldn't find “${v}”. Try a grid locator or lat, lon.`);
+  const p=r.results[0]; setStation(k,p.latitude,p.longitude,[p.name,p.admin1,p.country_code].filter(Boolean).join(', ')); st[k].q=v;
+}
+
+// ---------- geometry ----------
+const rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
+function dist(a,b){const dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon);const h=Math.sin(dl/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat)),x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return (deg(Math.atan2(y,x))+360)%360}
+function interp(a,b,f){
+  const p1=rad(a.lat),l1=rad(a.lon),p2=rad(b.lat),l2=rad(b.lon),d=dist(a,b)/R;
+  if(d<1e-9)return {lat:a.lat,lon:a.lon};
+  const A=Math.sin((1-f)*d)/Math.sin(d),B=Math.sin(f*d)/Math.sin(d);
+  const x=A*Math.cos(p1)*Math.cos(l1)+B*Math.cos(p2)*Math.cos(l2),y=A*Math.cos(p1)*Math.sin(l1)+B*Math.cos(p2)*Math.sin(l2),z=A*Math.sin(p1)+B*Math.sin(p2);
+  return {lat:deg(Math.atan2(z,Math.hypot(x,y))),lon:deg(Math.atan2(y,x))};
+}
+// ---------- elevation from Terrarium terrain tiles (AWS Open Data, no key, no rate limit) ----------
+const merc=lat=>Math.log(Math.tan(Math.PI/4+rad(lat)/2)),imerc=y=>deg(2*Math.atan(Math.exp(y))-Math.PI/2);
+const tiles={};
+function tile(z,x,y){
+  const n=2**z,wx=((x%n)+n)%n,k=z+'/'+wx+'/'+y;
+  if(!tiles[k])tiles[k]=new Promise((res,rej)=>{
+    const im=new Image();im.crossOrigin='anonymous';
+    im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
+      const d=g.getImageData(0,0,256,256).data,a=new Float32Array(65536);
+      for(let i=0;i<65536;i++)a[i]=Math.max(0,d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768); // sea surface = 0
+      res(a)};
+    im.onerror=()=>{delete tiles[k];rej(new Error('Could not download elevation data — check your internet connection.'))};
+    im.src=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${wx}/${y}.png`;
+  });
+  return tiles[k];
+}
+// largest zoom where a span of spanM metres needs at most maxTiles tiles across
+function zoomFor(lat,spanM,maxTiles){for(let z=13;z>6;z--){if(spanM/(40075016*Math.cos(rad(lat))/2**z)+1<=maxTiles)return z}return 6}
+async function elevations(pts,z,prog){
+  const n=256*2**z,need=new Set();
+  const xy=pts.map(p=>{const X=(p.lon+180)/360*n-0.5,Y=(1-merc(p.lat)/Math.PI)/2*n-0.5;
+    for(const dx of [0,1])for(const dy of [0,1])need.add(Math.floor((X+dx)/256)+','+Math.floor((Y+dy)/256));return [X,Y]});
+  const list=[...need],got={};let next=0,done=0;
+  const worker=async()=>{while(next<list.length){const k=list[next++],[tx,ty]=k.split(',').map(Number);got[k]=await tile(z,tx,ty);done++;if(prog)prog(done,list.length)}};
+  await Promise.all([...Array(Math.min(8,list.length))].map(worker));
+  const P=(i,j)=>{const tx=Math.floor(i/256),ty=Math.floor(j/256),t=got[tx+','+ty];return t?t[(j-ty*256)*256+(i-tx*256)]:0};
+  return xy.map(([X,Y])=>{const i=Math.floor(X),j=Math.floor(Y),fx=X-i,fy=Y-j;
+    return P(i,j)*(1-fx)*(1-fy)+P(i+1,j)*fx*(1-fy)+P(i,j+1)*(1-fx)*fy+P(i+1,j+1)*fx*fy});
+}
+function dest(p,brg,d){
+  const p1=rad(p.lat),l1=rad(p.lon),t=rad(brg),a=d/R;
+  const p2=Math.asin(Math.sin(p1)*Math.cos(a)+Math.cos(p1)*Math.sin(a)*Math.cos(t));
+  return {lat:deg(p2),lon:deg(l1+Math.atan2(Math.sin(t)*Math.sin(a)*Math.cos(p1),Math.cos(a)-Math.sin(p1)*Math.sin(p2)))};
+}
+
+// ---------- coverage (viewshed) ----------
+map.createPane('cov').style.zIndex=350;
+let covLayer=null,covSeq=0;const elCache={};
+const mapLegend=L.control({position:'bottomleft'});
+mapLegend.onAdd=()=>{const d=L.DomUtil.create('div','map-legend legend-row');d.innerHTML='<span style="background:#22c55e"></span>A sees<span style="background:#facc15"></span>B sees<span style="background:#3b82f6"></span>Both';return d};
+// radial terrain scan: which points around station p can see an antenna hRx above ground there
+async function viewshed(p,ground,hAnt,hRx,range,hi,Re,prog){
+  const z=zoomFor(p.lat,2*range,hi?12:7),pxm=40075016*Math.cos(rad(p.lat))/2**z/256;
+  const nr=hi?720:360,ns=Math.min(hi?1500:600,Math.ceil(range/pxm));
+  const key=[p.lat.toFixed(5),p.lon.toFixed(5),range,nr,ns,z].join();
+  let el=elCache[key];
+  if(!el){const pts=[];for(let i=0;i<nr;i++)for(let j=1;j<=ns;j++)pts.push(dest(p,i*360/nr,range*j/ns));el=elCache[key]=await elevations(pts,z,prog)}
+  const h0=ground+hAnt,vis=new Uint8Array(nr*ns);
+  for(let i=0;i<nr;i++){let smax=-Infinity;
+    for(let j=0;j<ns;j++){const d=range*(j+1)/ns,drop=d*d/(2*Re),e=el[i*ns+j];
+      if((e+hRx-drop-h0)/d>=smax)vis[i*ns+j]=1;
+      const s=(e-drop-h0)/d;if(s>smax)smax=s}}
+  return {p,range,nr,ns,vis};
+}
+function seen(v,q){
+  const d=dist(v.p,q);if(d>v.range)return 0;
+  let j=Math.round(d/(v.range/v.ns))-1;if(j<0)return 1;if(j>=v.ns)j=v.ns-1;
+  return v.vis[(Math.round(bearing(v.p,q)/(360/v.nr))%v.nr)*v.ns+j];
+}
+async function coverage(){
+  const seq=++covSeq,msg=$('covMsg');
+  if(covLayer){map.removeLayer(covLayer);covLayer=null}
+  if(!$('covOn').checked||!result){mapLegend.remove();msg.textContent='';return}
+  const r=result,Re=r.k*R,rows=r.rows,gA=rows[0].el,gB=rows[rows.length-1].el,low=Math.min(...rows.map(q=>q.el));
+  const hi=$('covDetail').value=='h';
+  const rng=(g,h,hrx)=>{const v=$('covRange').value;if(v!='auto')return +v*1000;
+    return Math.min(150e3,Math.max(15e3,1.2*(Math.sqrt(2*Re*(h+Math.max(0,g-low)))+Math.sqrt(2*Re*Math.max(hrx,2)))))};
+  const rA=rng(gA,r.hA,r.hB),rB=rng(gB,r.hB,r.hA);
+  const prog=k=>(d,t)=>{if(seq==covSeq)msg.textContent=`Downloading terrain around ${k}: ${d}/${t} tiles…`};
+  try{
+    msg.textContent='Scanning terrain…';
+    const vA=await viewshed(r.a,gA,r.hA,r.hB,rA,hi,Re,prog('A'));
+    const vB=await viewshed(r.b,gB,r.hB,r.hA,rB,hi,Re,prog('B'));
+    if(seq!=covSeq)return;
+    // raster covering both coverage discs, rows spaced in Web Mercator so it lines up with the map
+    let s=90,n=-90,w=180,e=-180;
+    [vA,vB].forEach(v=>{const dl=deg(v.range/R),dn=dl/Math.cos(rad(v.p.lat));s=Math.min(s,v.p.lat-dl);n=Math.max(n,v.p.lat+dl);w=Math.min(w,v.p.lon-dn);e=Math.max(e,v.p.lon+dn)});
+    const ys=merc(s),yn=merc(n),W=hi?1200:800,H=Math.max(50,Math.min(1400,Math.round(W*(yn-ys)/rad(e-w))));
+    const c=document.createElement('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d'),img=ctx.createImageData(W,H),px=img.data;
+    const CA=[34,197,94],CB=[250,204,21],CAB=[59,130,246];
+    for(let y=0;y<H;y++){const lat=imerc(yn-(y+0.5)/H*(yn-ys));
+      for(let x=0;x<W;x++){const q={lat,lon:w+(x+0.5)/W*(e-w)},a=seen(vA,q),b=seen(vB,q);
+        if(!a&&!b)continue;const col=a&&b?CAB:a?CA:CB,o=(y*W+x)*4;px[o]=col[0];px[o+1]=col[1];px[o+2]=col[2];px[o+3]=255}}
+    ctx.putImageData(img,0,0);
+    covLayer=L.imageOverlay(c.toDataURL(),[[s,w],[n,e]],{pane:'cov',opacity:$('op').value/100,interactive:false}).addTo(map);
+    mapLegend.addTo(map);
+    msg.textContent=`Coverage radius A ${fmtD(rA)}, B ${fmtD(rB)}. Receiving antenna assumed at the other station's height.`;
+  }catch(err){if(seq==covSeq)msg.textContent='Coverage: '+(err.message||err)}
+}
+
+// ---------- analysis ----------
+async function run(){
+  $('err').textContent='';$('go').disabled=true;$('go').textContent='Checking…';
+  try{
+    await resolve('A');await resolve('B');
+    const u=$('units').value=='ft'?FT:1;
+    const hA=(+$('hA').value||0)*u,hB=(+$('hB').value||0)*u,f=(+$('freq').value||146.52)*1e6,k=+$('kf').value;
+    const a=st.A,b=st.B,D=dist(a,b);
+    if(D<10)throw new Error('The two stations are at the same spot.');
+    const pts=[...Array(N)].map((_,i)=>interp(a,b,i/(N-1)));
+    const el=await elevations(pts,zoomFor((a.lat+b.lat)/2,D,12));
+    const lam=3e8/f,Re=k*R,top0=el[0]+hA,top1=el[N-1]+hB;
+    let minClr=Infinity,minRatio=Infinity,worst=0,blocked=[];
+    const rows=pts.map((p,i)=>{
+      const d1=D*i/(N-1),d2=D-d1,bulge=d1*d2/(2*Re),g=el[i]+bulge,los=top0+(top1-top0)*d1/D;
+      const fr=Math.sqrt(lam*d1*d2/D),clr=los-g;
+      if(i>0&&i<N-1){if(clr<minClr){minClr=clr;worst=i}const r=clr/fr;if(r<minRatio)minRatio=r;if(clr<0)blocked.push(i)}
+      return {p,d1,el:el[i],g,los,fr,clr};
+    });
+    // single knife-edge diffraction (ITU-R P.526) at worst point
+    const w=rows[worst],hObs=-w.clr,v=hObs*Math.sqrt(2/lam*D/(w.d1*(D-w.d1)));
+    const Jv=v>-0.78?6.9+20*Math.log10(Math.sqrt((v-0.1)**2+1)+v-0.1):0;
+    const fspl=20*Math.log10(D/1000)+20*Math.log10(f/1e6)+32.44;
+    const horizon=h=>Math.sqrt(2*Re*h)+0; // smooth-earth radio horizon, m
+    result={rows,D,a,b,hA,hB,minClr,minRatio,worst,blocked,Jv,fspl,horizon,k,u,f};
+    show();
+    coverage();
+  }catch(e){$('err').textContent=e.message||String(e)}
+  finally{$('go').disabled=false;$('go').textContent='Check path'}
+}
+
+function fmtH(m){const ft=$('units').value=='ft';return ft?`${Math.round(m/FT).toLocaleString()} ft`:`${Math.round(m).toLocaleString()} m`}
+function fmtD(m){return `${(m/1000).toFixed(1)} km / ${(m/1609.344).toFixed(1)} mi`}
+
+function show(){
+  const r=result,{rows,D,a,b}=r;
+  const state=r.blocked.length?'bad':r.minRatio>=0.6?'ok':'warn';
+  const col={ok:'var(--ok)',warn:'var(--warn)',bad:'var(--bad)'}[state];
+  const vd=$('verdict');vd.style.display='block';vd.style.background=col;
+  vd.innerHTML={ok:'Stations can see each other',warn:'Line of sight, but Fresnel zone obstructed',bad:'No line of sight — terrain blocks the path'}[state]+
+    `<small>${state=='bad'?`Highest obstruction ${fmtH(-r.minClr)} above the beam, ${fmtD(rows[r.worst].d1)} from A`:state=='warn'?`Only ${Math.round(Math.max(0,r.minRatio)*100)}% of the first Fresnel zone is clear at ${fmtD(rows[r.worst].d1)} from A; expect some extra loss`:`Minimum clearance ${fmtH(r.minClr)} (${Math.round(r.minRatio*100)}% of the first Fresnel zone)`}</small>`;
+  const hzA=r.horizon(r.hA+0.01),hzB=r.horizon(r.hB+0.01);
+  const data=[
+    ['Path distance',fmtD(D)],
+    ['Bearing A → B',`${bearing(a,b).toFixed(1)}°`],
+    ['Bearing B → A',`${bearing(b,a).toFixed(1)}°`],
+    ['Ground elevation A',fmtH(rows[0].el)],
+    ['Ground elevation B',fmtH(rows[rows.length-1].el)],
+    ['Antenna A above sea level',fmtH(rows[0].el+r.hA)],
+    ['Antenna B above sea level',fmtH(rows[rows.length-1].el+r.hB)],
+    ['Highest terrain on path',fmtH(Math.max(...rows.map(x=>x.el)))],
+    ['Smooth-earth radio horizon sum',fmtD(hzA+hzB)],
+    ['Minimum clearance',fmtH(r.minClr)],
+    ['First Fresnel radius at midpoint',fmtH(rows[rows.length>>1].fr)],
+    ['Free-space path loss',`${r.fspl.toFixed(1)} dB`],
+    ['Est. obstruction loss (knife-edge)',`${r.Jv.toFixed(1)} dB`],
+    ['Grid A → B',`${toGrid(a.lat,a.lon)} → ${toGrid(b.lat,b.lon)}`],
+  ];
+  $('stats').innerHTML=data.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  // map
+  overlay.clearLayers();
+  const c={ok:'#1fa871',warn:'#e0a21b',bad:'#e04848'}[state];
+  const line=rows.map(x=>[x.p.lat,x.p.lon]);
+  // segments coloured by local clearance
+  L.polyline(line,{color:'#0b1410',weight:9,opacity:.75}).addTo(overlay);
+  let seg=[line[0]],cur=null;
+  rows.forEach((x,i)=>{const s=x.clr<0?'#e04848':x.clr<0.6*x.fr?'#e0a21b':'#1fa871';if(cur&&s!=cur){seg.push(line[i]);L.polyline(seg,{color:cur,weight:5,opacity:.9}).addTo(overlay);seg=[line[i]]}else seg.push(line[i]);cur=s});
+  L.polyline(seg,{color:cur,weight:5,opacity:.9}).addTo(overlay);
+  L.circle([a.lat,a.lon],{radius:hzA,color:'#2f6fe4',weight:2.5,dashArray:'6 6',fill:false}).addTo(overlay);
+  L.circle([b.lat,b.lon],{radius:hzB,color:'#c93fd0',weight:2.5,dashArray:'6 6',fill:false}).addTo(overlay);
+  if(r.blocked.length){const w=rows[r.worst];L.circleMarker([w.p.lat,w.p.lon],{radius:8,color:'#fff',weight:2,fillColor:'#e04848',fillOpacity:1}).bindTooltip(`Worst obstruction: ${fmtH(w.el)} terrain, ${fmtH(-w.clr)} above beam`).addTo(overlay)}
+  map.fitBounds(L.latLngBounds(line).pad(0.15));
+  $('empty').style.display='none';draw();
+}
+
+// ---------- profile chart ----------
+const cv=$('cv'),prof=$('prof');
+function draw(){
+  if(!result)return;
+  const r=result,rows=r.rows,W=prof.clientWidth,H=prof.clientHeight,dpr=devicePixelRatio||1;
+  cv.width=W*dpr;cv.height=H*dpr;const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
+  const cc=v=>{const p=$('empty');const o=p.style.color;p.style.color=`var(${v})`;const c=getComputedStyle(p).color;p.style.color=o;return c};
+  const mute=cc('--mute'),line=cc('--line');
+  const pl=W<520?44:62,pr=14,pt=26,pb=28;
+  let lo=Math.min(...rows.map(q=>q.el)),hi=Math.max(...rows.map(q=>Math.max(q.g,q.los+q.fr)));
+  lo=Math.min(lo,...rows.map(q=>q.g))-10;const span=hi-lo||1;hi+=span*0.06;
+  const X=d=>pl+(W-pl-pr)*d/r.D,Y=h=>pt+(H-pt-pb)*(1-(h-lo)/(hi-lo));
+  const ft=$('units').value=='ft',cv2=ft?1/FT:1;
+  // grid
+  x.font='12px "IBM Plex Sans",sans-serif';x.fillStyle=mute;x.strokeStyle=line;x.lineWidth=1;
+  const nice=s=>{const p=10**Math.floor(Math.log10(s));return [1,2,5,10].map(m=>m*p).find(m=>s/m<=5)};
+  const st=nice((hi-lo)*cv2);for(let v=Math.ceil(lo*cv2/st)*st;v<=hi*cv2;v+=st){const yy=Y(v/cv2);x.beginPath();x.moveTo(pl,yy);x.lineTo(W-pr,yy);x.stroke();x.textAlign='right';x.fillText(Math.round(v)+(ft?' ft':' m'),pl-6,yy+4)}
+  const mi=!ft?1000:1609.344,dst=nice(r.D/mi);x.textAlign='center';
+  for(let v=0;v<=r.D/mi+1e-9;v+=dst){x.fillText(v+(ft?' mi':' km'),X(v*mi),H-8)}
+  // fresnel zone
+  x.beginPath();rows.forEach((q,i)=>{i?x.lineTo(X(q.d1),Y(q.los+q.fr)):x.moveTo(X(q.d1),Y(q.los+q.fr))});
+  for(let i=rows.length-1;i>=0;i--)x.lineTo(X(rows[i].d1),Y(rows[i].los-rows[i].fr));
+  x.closePath();x.fillStyle='rgba(47,111,228,.13)';x.fill();
+  // terrain (with earth bulge)
+  x.beginPath();x.moveTo(X(0),Y(lo));rows.forEach(q=>x.lineTo(X(q.d1),Y(q.g)));x.lineTo(X(r.D),Y(lo));x.closePath();
+  const gr=x.createLinearGradient(0,pt,0,H-pb);gr.addColorStop(0,'#8a6d47');gr.addColorStop(1,'#4f6b3a');x.fillStyle=gr;x.fill();
+  // blocked spans
+  x.fillStyle='#e04848';rows.forEach(q=>{if(q.clr<0){x.beginPath();x.arc(X(q.d1),Y(q.g),2.2,0,7);x.fill()}});
+  // LOS line
+  const state=r.blocked.length?'#e04848':r.minRatio>=0.6?'#1fa871':'#e0a21b';
+  x.strokeStyle=state;x.lineWidth=2.5;x.beginPath();x.moveTo(X(0),Y(rows[0].los));x.lineTo(X(r.D),Y(rows[rows.length-1].los));x.stroke();
+  // masts
+  [[0,'#2f6fe4','A'],[rows.length-1,'#c93fd0','B']].forEach(([i,c,t])=>{const q=rows[i];x.strokeStyle=c;x.lineWidth=3;x.beginPath();x.moveTo(X(q.d1),Y(q.g));x.lineTo(X(q.d1),Y(q.los));x.stroke();x.fillStyle=c;x.beginPath();x.arc(X(q.d1),Y(q.los),5,0,7);x.fill();
+    x.font='600 12px "IBM Plex Sans"';x.textAlign=i?'right':'left';x.fillText(t,X(q.d1)+(i?-8:8),Y(q.los)-6)});
+  x.fillStyle=mute;x.font='12px "IBM Plex Sans"';x.textAlign='left';
+  x.fillText(`Terrain profile with earth curvature (k=${(+r.k).toFixed(2)}) · shaded: first Fresnel zone at ${(r.f/1e6).toFixed(2)} MHz`,pl,16);
+}
+const ro=new ResizeObserver(draw);ro.observe(prof);
+
+// ---------- inputs ----------
+function pick(k){picking=picking==k?null:k;$('pickA').classList.toggle('on',picking=='A');$('pickB').classList.toggle('on',picking=='B');document.body.classList.toggle('picking',!!picking)}
+$('pickA').onclick=()=>pick('A');$('pickB').onclick=()=>pick('B');
+map.on('click',e=>{if(!picking)return;const k=picking;$('loc'+k).value=`${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;setStation(k,e.latlng.lat,e.latlng.lng);pick(null);if(st.A&&st.B)run()});
+$('gpsA').onclick=()=>{if(!navigator.geolocation){$('err').textContent='Location is not available in this browser.';return}
+  navigator.geolocation.getCurrentPosition(p=>{$('locA').value=`${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}`;setStation('A',p.coords.latitude,p.coords.longitude,'GPS');map.setView([p.coords.latitude,p.coords.longitude],10)},e=>$('err').textContent='Could not get location: '+e.message,{enableHighAccuracy:true,timeout:10000})};
+$('go').onclick=run;
+['locA','locB'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key=='Enter')run()}));
+let lastU=$('units').value;
+$('units').onchange=()=>{const to=$('units').value;if(to!=lastU){const f=to=='m'?FT:1/FT;['hA','hB'].forEach(i=>{$(i).value=+((+$(i).value)*f).toFixed(1)})}lastU=to;save();if(result)show()};
+['hA','hB','freq','kf'].forEach(i=>$(i).addEventListener('change',()=>{save();if(result)run()}));
+
+const opShow=()=>{$('opv').textContent=$('op').value+'%';if(covLayer)covLayer.setOpacity($('op').value/100)};
+$('op').addEventListener('input',opShow);$('op').addEventListener('change',()=>save());
+['covOn','covRange','covDetail'].forEach(i=>$(i).addEventListener('change',()=>{save();coverage()}));
+
+const keys=['locA','locB','hA','hB','units','freq','kf','covOn','covRange','covDetail','op'];
+function save(){try{const o={};keys.forEach(k=>o[k]=$(k).type=='checkbox'?$(k).checked:$(k).value);localStorage.setItem('hamlos',JSON.stringify(o))}catch(e){}}
+try{const s=JSON.parse(localStorage.getItem('hamlos')||'null');if(s){for(const k in s)if($(k)&&s[k]!=null){if($(k).type=='checkbox')$(k).checked=!!s[k];else $(k).value=s[k]}lastU=$('units').value}}catch(e){}
+opShow();
+if(!$('locA').value){$('locA').value='39.7392, -104.9903';$('locB').value='40.0150, -105.2705'}
+run();
+}
+</script>
+</body>
+</html>
